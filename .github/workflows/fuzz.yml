@@ -69,11 +69,22 @@ jobs:
         id: replay
         shell: bash
         run: |
+          # Check each component before resolving the path, including dangling links.
+          IFS=/ read -r -a components <<< "$SEED_DIR"
+          prefix=.
+          for component in "${components[@]}"; do
+            prefix+="/$component"
+            if [[ -L "$prefix" ]]; then
+              echo "::error::seed-dir must not contain symlinks. Found one at $prefix."
+              exit 1
+            fi
+          done
+
           corpus="fuzz/corpus/$FUZZ_TARGET"
           mkdir -p "$corpus"
           inputs=("$corpus")
 
-          # Resolve symlinks after cache restore, allowing a missing seed directory.
+          # Normalize paths for comparison, allowing a missing seed directory.
           resolved=$(realpath -m -- "$SEED_DIR")
           if [[ "$resolved" != "$GITHUB_WORKSPACE"/* || ( -e "$resolved" && ! -d "$resolved" ) ]]; then
             echo "::error::seed-dir must point to a directory inside the repository."

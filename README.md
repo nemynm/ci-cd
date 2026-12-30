@@ -143,8 +143,9 @@ When coverage passes on a push to `main`, the publisher saves any changes to `co
 Set `target` to a binary in `fuzz/Cargo.toml`. See the [sample target](fuzz/fuzz_targets/sample.rs) and its [seeds](fuzz/seeds).
 
 Seeds are optional. Save one input per file in `fuzz/seeds/` or set `seed-dir` to a repository-relative path.
-The selected directory may be nested, but it must contain only regular files. The job rejects
-subdirectories and symlinked seed files, even when the links point inside the repository.
+The selected directory may be nested, but it must contain only regular files and no subdirectories.
+The job rejects symlinks anywhere in the seed path, including parent directories, the selected
+directory and seed files, even when the links point inside the repository.
 The directory path must resolve inside the repository and outside `fuzz/corpus/<target>/`, where
 fuzzing writes generated inputs. Absolute paths and `..` components are invalid.
 If the folder is missing or empty, you'll see a warning. Fuzzing continues without replay or seed coverage.
