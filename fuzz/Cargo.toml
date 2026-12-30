@@ -1,0 +1,22 @@
+[package]
+name = "ci-cd-fuzz"
+version = "0.0.0"
+license = "MIT OR Apache-2.0"
+edition = "2024"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+ci-cd = { path = "..", features = ["ascii"] }
+libfuzzer-sys = "0.4"
+
+[[bin]]
+name = "sample"
+path = "fuzz_targets/sample.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]

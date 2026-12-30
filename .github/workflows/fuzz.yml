@@ -1,0 +1,101 @@
+name: Fuzz
+
+on:
+  workflow_call:
+    inputs:
+      target:
+        description: Binary name in fuzz/Cargo.toml.
+        type: string
+        required: true
+      test-target:
+        description: Run the target's Rust tests in release mode before seed replay.
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: Fuzz ${{ inputs.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    env:
+      FUZZ_TARGET: ${{ inputs.target }}
+      FUZZ_SECONDS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1800' || '60' }}
+    steps:
+      - uses: $/.github/actions/setup-rust
+        with:
+          toolchain: nightly
+          components: llvm-tools-preview
+          cache-workspaces: fuzz -> target
+
+      - name: Check fuzz project
+        shell: bash
+        run: |
+          if [[ ! "$FUZZ_TARGET" =~ ^[a-zA-Z0-9_][a-zA-Z0-9_-]*$ || ! -f fuzz/Cargo.toml ]]; then
+            echo "::error::Set target to a binary in fuzz/Cargo.toml"
+            exit 1
+          fi
+
+          # libFuzzer treats directories as corpora and starts fuzzing during replay.
+          shopt -s nullglob dotglob
+          seed_dirs=(fuzz/seeds/*/)
+          if (( ${#seed_dirs[@]} )); then
+            echo "::error::Move all seed files directly into fuzz/seeds/ and remove its subdirectories."
+            exit 1
+          fi
+
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --version 0.13.2 --locked
+
+      - name: Restore and save the generated corpus
+        if: env.FUZZ_SECONDS == '1800'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz/corpus/${{ env.FUZZ_TARGET }}
+          key: fuzz-v1-${{ env.FUZZ_TARGET }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: fuzz-v1-${{ env.FUZZ_TARGET }}-
+
+      - name: Run fuzz target tests
+        if: inputs.test-target
+        timeout-minutes: 10
+        run: cargo test --release --locked --manifest-path fuzz/Cargo.toml --bin "$FUZZ_TARGET"
+
+      - name: Replay seeds and fuzz with AddressSanitizer
+        shell: bash
+        run: |
+          corpus="fuzz/corpus/$FUZZ_TARGET"
+          mkdir -p "$corpus"
+          inputs=("$corpus")
+          shopt -s nullglob dotglob
+          seeds=(fuzz/seeds/*)
+          if (( ${#seeds[@]} )); then
+            if ! cargo fuzz run "$FUZZ_TARGET" "${seeds[@]}"; then
+              # File replay doesn't write a crash artifact. Keep the exact input set.
+              artifacts="fuzz/artifacts/$FUZZ_TARGET"
+              mkdir -p "$artifacts"
+              tar -cf "$artifacts/replay-seeds.tar" -- "${seeds[@]}"
+              exit 1
+            fi
+            inputs+=(fuzz/seeds)
+          else
+            echo "::warning::No files found in fuzz/seeds/. Skipping seed replay and seed coverage. Fuzzing will continue."
+          fi
+          cargo fuzz run "$FUZZ_TARGET" "${inputs[@]}" -- \
+            -max_total_time="$FUZZ_SECONDS" -max_len=4096 -print_final_stats=1
+
+      - name: Report seed coverage
+        if: env.FUZZ_SECONDS == '1800' && hashFiles('fuzz/seeds/*') != ''
+        uses: $/.github/actions/llvm-coverage
+        with:
+          fuzz-target: ${{ env.FUZZ_TARGET }}
+
+      - name: Upload failing inputs
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-failures-${{ env.FUZZ_TARGET }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: fuzz/artifacts/${{ env.FUZZ_TARGET }}/
+          if-no-files-found: ignore
+          retention-days: 14

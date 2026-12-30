@@ -1,0 +1,60 @@
+name: Tests
+
+on:
+  workflow_call:
+    inputs:
+      macos:
+        description: Run default-feature tests on macos-26.
+        type: boolean
+        default: false
+      windows:
+        description: Run default-feature tests on windows-latest.
+        type: boolean
+        default: false
+      verify-package:
+        description: Verify the release package in the default Ubuntu job.
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test (${{ matrix.os == 'ubuntu-latest' && matrix.name || matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-26, windows-latest]
+        name: [default]
+        macos:
+          - ${{ inputs.macos }}
+        windows:
+          - ${{ inputs.windows }}
+        exclude:
+          - os: macos-26
+            macos: false
+          - os: windows-latest
+            windows: false
+        include:
+          - os: ubuntu-latest
+            name: no-default-features
+            args: "--no-default-features"
+          - os: ubuntu-latest
+            name: all-features
+            args: "--all-features"
+    steps:
+      - uses: $/.github/actions/setup-rust
+        with:
+          cache-workspaces: '.'
+      - uses: $/.github/actions/prepare-workspace
+      - name: Compile all targets and run enabled tests and doctests
+        shell: bash
+        run: |
+          # Build binaries with their own main() before running the tests Cargo enables.
+          cargo build --locked --workspace --all-targets ${{ matrix.args }}
+          cargo test --locked --workspace ${{ matrix.args }}
+      - name: Verify release package
+        if: inputs.verify-package && matrix.os == 'ubuntu-latest' && matrix.name == 'default'
+        run: cargo package --locked

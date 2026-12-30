@@ -1,0 +1,30 @@
+name: MSRV
+
+on:
+  workflow_call:
+    inputs:
+      rust-version:
+        description: Rust version to test when workspace declarations are missing or disagree.
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  msrv:
+    name: MSRV
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: $/.github/actions/setup-rust
+        with:
+          toolchain: msrv
+          rust-version: ${{ inputs.rust-version }}
+          cache-workspaces: '.'
+      - uses: $/.github/actions/prepare-workspace
+      - name: Check all targets and run tests on MSRV
+        shell: bash
+        run: |
+          cargo check --locked --workspace --all-targets --all-features
+          cargo test --locked --workspace --all-features

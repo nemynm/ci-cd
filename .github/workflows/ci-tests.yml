@@ -1,0 +1,30 @@
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    uses: ./.github/workflows/tests.yml
+    with:
+      macos: true
+      windows: true
+
+  coverage:
+    uses: ./.github/workflows/coverage.yml
+    with:
+      min-lines: ${{ fromJSON(vars.COVERAGE_MIN_LINES || '100') }}
+      min-branches: ${{ fromJSON(vars.COVERAGE_MIN_BRANCHES || '100') }}
+
+  badge:
+    needs: coverage
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/coverage-badge.yml

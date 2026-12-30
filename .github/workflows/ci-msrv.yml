@@ -1,0 +1,14 @@
+name: msrv
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  msrv:
+    uses: ./.github/workflows/msrv.yml

@@ -1,0 +1,9 @@
+paths:
+  .github/workflows/*.yml:
+    # Remove when actionlint recognizes GitHub's $/ action references.
+    ignore:
+      - '^specifying action "\$/\.github/actions/(setup-rust|prepare-workspace|llvm-coverage)" in invalid format because ref is missing\.'
+  .github/workflows/coverage-badge.yml:
+    # Remove when actionlint recognizes GitHub's concurrency.queue setting.
+    ignore:
+      - '^unexpected key "queue" for "concurrency" section\.'

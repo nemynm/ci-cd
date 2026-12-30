@@ -1,0 +1,16 @@
+# Rust build output
+/target/
+
+# IDEs
+.idea/
+.vscode/
+
+# The library omits its lockfile. The fuzz binary keeps its own.
+/Cargo.lock
+
+# Local coverage reports and generated fuzz inputs
+/tests/coverage/
+/fuzz/artifacts/
+/fuzz/corpus/
+/fuzz/coverage/
+/fuzz/target/

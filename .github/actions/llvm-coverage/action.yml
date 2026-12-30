@@ -1,0 +1,67 @@
+name: Report LLVM coverage
+description: Report test or fuzz seed coverage confined to workspace src/ directories.
+inputs:
+  metadata:
+    description: Cargo metadata from prepare-workspace for instrumented tests.
+  profile-dir:
+    description: Directory containing only this test run's LLVM profiles.
+  fuzz-target:
+    description: Generate a seed report for this target instead of test reports.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        METADATA: ${{ inputs.metadata }}
+        PROFILE_DIR: ${{ inputs.profile-dir }}
+        FUZZ_TARGET: ${{ inputs.fuzz-target }}
+      run: |
+        host="$(rustc -vV | sed -n 's/^host: //p')"
+        llvm="$(rustc --print sysroot)/lib/rustlib/$host/bin"
+        if [[ -n "$FUZZ_TARGET" ]]; then
+          cargo fuzz coverage "$FUZZ_TARGET" fuzz/seeds --target-dir target/fuzz-coverage
+          METADATA="$RUNNER_TEMP/fuzz-metadata.json"
+          cargo metadata --no-deps --format-version 1 > "$METADATA"
+          args=("target/fuzz-coverage/$host/release/$FUZZ_TARGET"
+                -instr-profile="fuzz/coverage/$FUZZ_TARGET/coverage.profdata")
+          summary="$RUNNER_TEMP/fuzz-summary.json"
+        else
+          results=tests/coverage/results
+          summary="$results/summary.json"
+          "$llvm/llvm-profdata" merge -sparse "${PROFILE_DIR:?}"/*.profraw \
+            -o "$PROFILE_DIR/run.profdata"
+          mapfile -t binaries < tests/coverage/binaries
+          args=("${binaries[0]}" -instr-profile="$PROFILE_DIR/run.profdata")
+          for binary in "${binaries[@]:1}"; do
+            args+=(-object "$binary")
+          done
+        fi
+
+        jq -er '.packages[].manifest_path | sub("/Cargo\\.toml$"; "/src")' \
+          "$METADATA" > "$RUNNER_TEMP/coverage-sources"
+        mapfile -t sources < "$RUNNER_TEMP/coverage-sources"
+        args+=(--sources "${sources[@]}")
+
+        # LLVM can fall back to every file if no source directory matches.
+        "$llvm/llvm-cov" export "${args[@]}" -summary-only > "$summary"
+        jq -e --args '
+          def in_scope($file): any($ARGS.positional[]; . as $dir | $file | startswith($dir + "/"));
+          .data[0] |
+          (.totals.lines.count > 0 and (.files | length) > 0 and all(.files[]; in_scope(.filename)))
+          or error("Expected nonempty coverage confined to workspace src/ directories")
+        ' "${sources[@]}" < "$summary" > /dev/null
+
+        if [[ -n "$FUZZ_TARGET" ]]; then
+          {
+            echo '### Fuzz seed coverage'
+            echo '~~~'
+            "$llvm/llvm-cov" report "${args[@]}"
+            echo '~~~'
+          } >> "$GITHUB_STEP_SUMMARY"
+        else
+          "$llvm/llvm-cov" show "${args[@]}" -format=html -show-branches=count \
+            -output-dir="$results/html"
+          "$llvm/llvm-cov" export "${args[@]}" -format=lcov > "$results/lcov"
+          test -s "$results/html/index.html"
+          test -s "$results/lcov"
+        fi

@@ -1,0 +1,69 @@
+name: Set up Rust
+description: Check out the caller, select its CI toolchain and optionally cache Cargo.
+inputs:
+  toolchain:
+    description: stable, nightly or msrv
+    default: stable
+  rust-version:
+    description: Override the workspace MSRV.
+  components:
+    description: Additional rustup components.
+  targets:
+    description: Additional rustup targets.
+  cache-workspaces:
+    description: Workspace paths for rust-cache. Omit to skip caching.
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      with:
+        persist-credentials: false
+
+    - name: Select toolchain
+      id: rust
+      shell: bash
+      env:
+        CHANNEL: ${{ inputs.toolchain }}
+        MSRV: ${{ inputs.rust-version }}
+      run: |
+        case "$CHANNEL" in
+          stable) version=stable ;;
+          nightly) version=nightly-2026-07-30 ;;
+          msrv)
+            if [[ -z "$MSRV" ]]; then
+              MSRV=$(cargo +stable metadata --no-deps --format-version 1 | jq -er '
+                [.packages[].rust_version // empty | if split(".") | length == 2 then . + ".0" else . end]
+                | unique
+                | if length == 1 then .[0]
+                  elif length == 0 then error("Set package.rust-version or the rust-version workflow input")
+                  else error("Multiple workspace MSRVs (\(join(", "))). Set the rust-version workflow input")
+                  end')
+            fi
+            if [[ ! "$MSRV" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+              echo "::error::Expected a Rust version such as 1.85 or 1.85.0"
+              exit 1
+            fi
+            if [[ "$MSRV" != *.*.* ]]; then MSRV+=.0; fi
+            version="$MSRV"
+            ;;
+          *) echo "::error::Unknown Rust toolchain"; exit 1 ;;
+        esac
+        echo "Rust toolchain: $version"
+        echo "version=$version" >> "$GITHUB_OUTPUT"
+        {
+          echo "RUSTUP_TOOLCHAIN=$version"
+          echo "CARGO_TERM_COLOR=always"
+          echo "RUST_BACKTRACE=1"
+        } >> "$GITHUB_ENV"
+
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+      with:
+        toolchain: ${{ steps.rust.outputs.version }}
+        components: ${{ inputs.components }}
+        targets: ${{ inputs.targets }}
+
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      if: inputs.cache-workspaces != ''
+      with:
+        workspaces: ${{ inputs.cache-workspaces }}
+        key: ${{ inputs.toolchain == 'msrv' && 'msrv' || '' }}

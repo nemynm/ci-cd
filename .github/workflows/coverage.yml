@@ -1,0 +1,118 @@
+name: Coverage
+
+on:
+  workflow_call:
+    inputs:
+      min-lines:
+        description: Minimum percentage of covered lines (integer from 0 to 100).
+        type: number
+        default: 100
+      min-branches:
+        description: Minimum percentage of covered branches (integer from 0 to 100).
+        type: number
+        default: 100
+
+permissions:
+  contents: read
+
+jobs:
+  coverage:
+    name: Line and branch coverage
+    runs-on: ubuntu-latest
+    steps:
+      - uses: $/.github/actions/setup-rust
+        with:
+          toolchain: nightly
+          components: llvm-tools-preview
+      - id: workspace
+        uses: $/.github/actions/prepare-workspace
+
+      - name: Run instrumented tests
+        id: tests
+        shell: bash
+        run: |
+          profiles=$(mktemp -d "$RUNNER_TEMP/coverage.XXXXXXXX")
+          export LLVM_PROFILE_FILE="$profiles/%p-%m.profraw"
+          echo "profiles=$profiles" >> "$GITHUB_OUTPUT"
+          mkdir -p tests/coverage/results
+          tests=(cargo test --locked --workspace --tests --all-features --profile coverage)
+          # Include application binaries that integration tests can execute.
+          "${tests[@]}" --no-run --message-format=json-render-diagnostics |
+            jq -er 'select(.reason == "compiler-artifact" and .executable
+                           and (.profile.test or (.target.kind | index("bin"))))
+                    | .executable' > tests/coverage/binaries
+          "${tests[@]}"
+
+      - name: Generate LLVM coverage reports
+        uses: $/.github/actions/llvm-coverage
+        with:
+          metadata: ${{ steps.workspace.outputs.metadata }}
+          profile-dir: ${{ steps.tests.outputs.profiles }}
+
+      - name: Generate line coverage badge
+        shell: bash
+        run: |
+          results=tests/coverage/results
+          percent=$(jq -er '.data[0].totals.lines.percent | floor' "$results/summary.json")
+          if (( percent >= 90 )); then color='#4c1'
+          elif (( percent >= 75 )); then color='#dfb317'
+          else color='#e05d44'
+          fi
+          cat > "$results/coverage.svg" <<EOF
+          <svg xmlns="http://www.w3.org/2000/svg" width="104" height="20" role="img" aria-label="coverage: $percent%">
+            <title>coverage: $percent%</title>
+            <clipPath id="r"><rect width="104" height="20" rx="3"/></clipPath>
+            <g clip-path="url(#r)">
+              <rect width="61" height="20" fill="#555"/>
+              <rect x="61" width="43" height="20" fill="$color"/>
+            </g>
+            <g fill="#fff" text-anchor="middle" font-family="Verdana,DejaVu Sans,sans-serif" font-size="11">
+              <text x="30.5" y="14">coverage</text>
+              <text x="82.5" y="14">$percent%</text>
+            </g>
+          </svg>
+          EOF
+
+      - name: Upload coverage reports
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage
+          path: tests/coverage/results/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Enforce coverage thresholds
+        shell: bash
+        env:
+          MIN_LINES: ${{ inputs.min-lines }}
+          MIN_BRANCHES: ${{ inputs.min-branches }}
+        run: |
+          for threshold in "$MIN_LINES" "$MIN_BRANCHES"; do
+            if [[ ! "$threshold" =~ ^(100|[1-9]?[0-9])$ ]]; then
+              echo "::error::Coverage thresholds must be integers from 0 to 100"
+              exit 1
+            fi
+          done
+          summary=tests/coverage/results/summary.json
+          jq -r --arg root "$PWD/" '
+            def hits: "\(.covered)/\(.count)";
+            def row($name): "| \($name) | \(.lines | hits) | \(.branches | hits) |";
+            .data[0] |
+            "Totals include only code LLVM reports under workspace `src/` directories. Unlinked files and packages may be absent.",
+            "",
+            "| Source | Lines | Measured branches |",
+            "| --- | ---: | ---: |",
+            (.files[] | (.filename | ltrimstr($root)) as $name | .summary | row($name)),
+            (.totals | row("Total"))
+          ' "$summary" | tee -a "$GITHUB_STEP_SUMMARY"
+
+          # Compare counts directly so rounding cannot hide a missed line or branch.
+          jq -e --arg lines "$MIN_LINES" --arg branches "$MIN_BRANCHES" '
+            def meets($min): (.count > 0 or $min == 0) and .covered * 100 >= .count * $min;
+            .data[0].totals |
+            .lines.count > 0 and (.lines | meets($lines | tonumber))
+              and (.branches | meets($branches | tonumber))
+          ' "$summary" > /dev/null || {
+            echo "::error::Required coverage is $MIN_LINES% lines and $MIN_BRANCHES% branches"
+            exit 1
+          }

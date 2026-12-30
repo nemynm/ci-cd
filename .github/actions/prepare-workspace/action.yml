@@ -1,0 +1,23 @@
+name: Prepare workspace
+description: Ensure a lockfile exists and reject duplicate workspace binary names.
+outputs:
+  metadata:
+    description: Path to the locked Cargo workspace metadata.
+    value: ${{ steps.workspace.outputs.metadata }}
+runs:
+  using: composite
+  steps:
+    - id: workspace
+      shell: bash
+      run: |
+        if [[ ! -f Cargo.lock ]]; then
+          cargo generate-lockfile
+        fi
+        metadata="$RUNNER_TEMP/workspace.json"
+        cargo metadata --locked --no-deps --format-version 1 > "$metadata"
+        # Integration tests can otherwise run another package's binary.
+        jq '
+          [.packages[].targets[] | select(.kind == ["bin"]) | .name]
+          | group_by(.)[] | select(length > 1)
+          | error("Duplicate workspace binary name: \(.[0]). Rename one of the binaries.")' "$metadata"
+        echo "metadata=$metadata" >> "$GITHUB_OUTPUT"

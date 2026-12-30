@@ -1,0 +1,74 @@
+name: Publish coverage badge
+
+on:
+  workflow_call:
+
+permissions:
+  contents: write
+
+jobs:
+  badge:
+    name: Publish coverage badge
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    concurrency:
+      group: coverage-badge
+      queue: max
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: coverage
+          path: ${{ runner.temp }}/coverage
+
+      - name: Publish a verified badge commit on the coverage branch
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const fs = require('node:fs')
+            const content = fs.readFileSync(
+              process.env.RUNNER_TEMP + '/coverage/coverage.svg', 'utf8'
+            )
+            if (!content.trim()) throw new Error('Empty coverage badge')
+
+            const git = github.rest.git
+            const repo = context.repo
+            async function stillCurrent() {
+              const { data } = await git.getRef({ ...repo, ref: 'heads/main' })
+              if (data.object.sha === context.sha) return true
+              core.info('Skipping stale coverage because main has moved')
+              return false
+            }
+            if (!await stillCurrent()) return
+
+            const ref = 'heads/coverage'
+            let parent
+            try {
+              const { data } = await git.getRef({ ...repo, ref })
+              parent = data.object.sha
+            } catch (error) {
+              if (error.status !== 404) throw error
+            }
+
+            // The initial commit has no parent, keeping coverage separate from main.
+            const base = parent && (await git.getCommit({ ...repo, commit_sha: parent })).data.tree.sha
+            const { data: tree } = await git.createTree({
+              ...repo, base_tree: base,
+              tree: [{ path: 'coverage.svg', mode: '100644', type: 'blob', content }]
+            })
+            if (tree.sha === base) return core.info('Coverage badge is unchanged')
+
+            // Let GitHub supply the bot identity and signature.
+            const { data: commit } = await git.createCommit({
+              ...repo, tree: tree.sha, parents: parent ? [parent] : [],
+              message: 'Update coverage badge'
+            })
+            if (!commit.verification?.verified) {
+              throw new Error('Badge signature verification failed: ' + (commit.verification?.reason ?? 'unknown'))
+            }
+            // The queue serializes publishers, but main can advance while we prepare the commit.
+            if (!await stillCurrent()) return
+            if (parent) {
+              await git.updateRef({ ...repo, ref, sha: commit.sha, force: false })
+            } else {
+              await git.createRef({ ...repo, ref: 'refs/' + ref, sha: commit.sha })
+            }

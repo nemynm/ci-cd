@@ -1,0 +1,14 @@
+[package]
+name = "ci-cd"
+version = "0.1.0"
+description = "Sample no_std crate for testing reusable Rust CI workflows"
+repository = "https://github.com/nemynm/ci-cd"
+license = "MIT OR Apache-2.0"
+publish = false
+edition = "2024"
+rust-version = "1.85"
+
+[features]
+default = ["preset"]
+preset = []
+ascii = []

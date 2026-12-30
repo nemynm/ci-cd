@@ -1,0 +1,91 @@
+name: Lint
+
+on:
+  workflow_call:
+    inputs:
+      no-std-target:
+        description: Optional Rust target for a library build without default features.
+        type: string
+        default: ''
+
+permissions:
+  contents: read
+
+jobs:
+  fmt:
+    name: Format
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: $/.github/actions/setup-rust
+        with:
+          components: rustfmt
+
+      - name: Check formatting
+        run: |
+          cargo fmt --all --check
+          for manifest in bench/Cargo.toml fuzz/Cargo.toml; do
+            if [[ -f "$manifest" ]]; then
+              cargo fmt --manifest-path "$manifest" --all --check
+            fi
+          done
+
+  clippy:
+    name: Clippy (${{ matrix.name }})
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: default
+            args: ""
+          - name: no-default-features
+            args: "--no-default-features"
+          - name: all-features
+            args: "--all-features"
+
+    steps:
+      - uses: $/.github/actions/setup-rust
+        with:
+          components: clippy
+          cache-workspaces: '.'
+
+      - name: Run Clippy
+        run: cargo clippy --workspace --all-targets ${{ matrix.args }} -- -D warnings
+
+      - name: Lint benchmark and fuzz workspaces
+        if: matrix.name == 'default'
+        run: |
+          for manifest in bench/Cargo.toml fuzz/Cargo.toml; do
+            if [[ -f "$manifest" ]]; then
+              cargo clippy --manifest-path "$manifest" --workspace --all-targets -- -D warnings
+            fi
+          done
+
+  docs:
+    name: Documentation
+    runs-on: ubuntu-latest
+
+    env:
+      RUSTDOCFLAGS: "-D warnings"
+
+    steps:
+      - uses: $/.github/actions/setup-rust
+        with:
+          cache-workspaces: '.'
+
+      - name: Build documentation
+        run: cargo doc --workspace --all-features --no-deps
+
+  no-std:
+    name: Build no_std
+    if: inputs.no-std-target != ''
+    runs-on: ubuntu-latest
+    env:
+      TARGET: ${{ inputs.no-std-target }}
+    steps:
+      - uses: $/.github/actions/setup-rust
+        with:
+          targets: ${{ env.TARGET }}
+      - run: cargo build --workspace --lib --no-default-features --target "$TARGET"

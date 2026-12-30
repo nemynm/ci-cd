@@ -1,0 +1,36 @@
+name: lint
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  workflows:
+    name: Lint GitHub Actions workflows
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker://rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 # 1.7.12
+      - name: Check Bash in composite actions
+        shell: bash
+        run: |
+          shopt -s globstar nullglob
+          for action in .github/actions/**/action.y{a,}ml; do
+            echo "Checking $action"
+            yq -0 '.runs.steps[] | select(.shell == "bash") | .run' "$action" |
+              while IFS= read -r -d '' script; do
+                shellcheck -s bash - <<< "$script"
+              done
+          done
+
+  lint:
+    uses: ./.github/workflows/lint.yml
+    with:
+      no-std-target: ${{ vars.NO_STD_TARGET || 'thumbv7em-none-eabi' }}
