@@ -10,6 +10,9 @@ inputs:
   seed-dir:
     description: Repository-relative seed directory for fuzz coverage.
     default: fuzz/seeds
+  coverage-rustflags:
+    description: Extra RUSTFLAGS for cargo fuzz coverage only.
+    default: ''
 runs:
   using: composite
   steps:
@@ -19,11 +22,17 @@ runs:
         PROFILE_DIR: ${{ inputs.profile-dir }}
         FUZZ_TARGET: ${{ inputs.fuzz-target }}
         SEED_DIR: ${{ inputs.seed-dir }}
+        COVERAGE_RUSTFLAGS: ${{ inputs.coverage-rustflags }}
       run: |
         host="$(rustc -vV | sed -n 's/^host: //p')"
         llvm="$(rustc --print sysroot)/lib/rustlib/$host/bin"
         if [[ -n "$FUZZ_TARGET" ]]; then
-          cargo fuzz coverage "$FUZZ_TARGET" "./$SEED_DIR" --target-dir target/fuzz-coverage
+          (
+            if [[ -n "$COVERAGE_RUSTFLAGS" ]]; then
+              export RUSTFLAGS="${RUSTFLAGS:+$RUSTFLAGS }$COVERAGE_RUSTFLAGS"
+            fi
+            cargo fuzz coverage "$FUZZ_TARGET" "./$SEED_DIR" --target-dir target/fuzz-coverage
+          )
           METADATA="$RUNNER_TEMP/fuzz-metadata.json"
           cargo metadata --no-deps --format-version 1 > "$METADATA"
           args=("target/fuzz-coverage/$host/release/$FUZZ_TARGET"

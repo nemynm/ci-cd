@@ -15,6 +15,10 @@ on:
         description: Run the target's Rust tests in release mode before seed replay.
         type: boolean
         default: false
+      coverage-rustflags:
+        description: Extra RUSTFLAGS for cargo fuzz coverage only.
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -129,6 +133,7 @@ jobs:
         with:
           fuzz-target: ${{ env.FUZZ_TARGET }}
           seed-dir: ${{ env.SEED_DIR }}
+          coverage-rustflags: ${{ inputs.coverage-rustflags }}
 
       - name: Upload failing inputs
         if: failure()
