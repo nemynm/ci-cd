@@ -199,6 +199,7 @@ if that directory has subfolders. A missing target directory never falls back to
 - **Scheduled and manual runs** fuzz for 30 minutes, cache generated inputs and report seed coverage if available.
 - **Crash inputs** are available for 14 days. If replay fails, download the full batch in `replay-seeds.tar`.
 
+The job checks `fuzz/Cargo.lock` when present and fails if it is out of date.
 If your target uses Rust's test harness, commit `fuzz/Cargo.lock` and set `test-target: true` to run release-mode tests before replay.
 Follow the sample's `cfg(test)` guards to keep libFuzzer from starting during tests.
 
