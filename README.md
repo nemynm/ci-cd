@@ -202,6 +202,20 @@ if that directory has subfolders. A missing target directory never falls back to
 If your target uses Rust's test harness, commit `fuzz/Cargo.lock` and set `test-target: true` to run release-mode tests before replay.
 Follow the sample's `cfg(test)` guards to keep libFuzzer from starting during tests.
 
+The optional `coverage-rustflags` input defaults to `''`. It appends flags to existing `RUSTFLAGS` only for
+`cargo fuzz coverage`. Seed replay, fuzzing and test coverage are unaffected.
+
+For example, if a binary-only crate's fuzz target imports `../../src/parser.rs` with `#[path]`,
+remap the imported path so LLVM counts it under the crate's `src/` directory.
+
+```yaml
+with:
+  target: parser
+  coverage-rustflags: >-
+    --remap-path-scope=coverage
+    --remap-path-prefix=fuzz_targets/../../src=../src
+```
+
 ## Versioning and compatibility
 
 The examples follow `main`. Releases use `vMAJOR.MINOR.PATCH` tags. For reproducible runs, replace every `@main` with the same full commit SHA.
