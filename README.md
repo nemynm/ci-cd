@@ -142,7 +142,12 @@ When coverage passes on a push to `main`, the publisher saves any changes to `co
 
 Set `target` to a binary in `fuzz/Cargo.toml`. See the [sample target](fuzz/fuzz_targets/sample.rs) and its [seeds](fuzz/seeds).
 
-Seeds are optional. Save one input per file in `fuzz/seeds/`. The job rejects subfolders.
+Seeds are optional. Save one input per file in `fuzz/seeds/` or set `seed-dir` to a repository-relative path.
+The selected directory may be nested, but it must contain only regular files and no subdirectories.
+The job rejects symlinks anywhere in the seed path, including parent directories, the selected
+directory and seed files, even when the links point inside the repository.
+The directory path must resolve inside the repository and outside `fuzz/corpus/<target>/`, where
+fuzzing writes generated inputs. Absolute paths and `..` components are invalid.
 If the folder is missing or empty, you'll see a warning. Fuzzing continues without replay or seed coverage.
 
 <details>
@@ -171,6 +176,24 @@ jobs:
 ```
 
 </details>
+
+For multiple targets, replace the example's `fuzz` job with a matrix. Each job uses its own directory
+for replay, fuzzing and seed coverage. For example, put seeds in `fuzz/seeds/parser/` and `fuzz/seeds/encoder/`.
+
+```yaml
+jobs:
+  fuzz:
+    strategy:
+      matrix:
+        target: [parser, encoder]
+    uses: nemynm/ci-cd/.github/workflows/fuzz.yml@main
+    with:
+      target: ${{ matrix.target }}
+      seed-dir: fuzz/seeds/${{ matrix.target }}
+```
+
+Set `seed-dir` explicitly for this layout. Omitting it selects `fuzz/seeds/` and fails validation
+if that directory has subfolders. A missing target directory never falls back to shared seeds.
 
 - **Pushes and pull requests** trigger 60 seconds of fuzzing.
 - **Scheduled and manual runs** fuzz for 30 minutes, cache generated inputs and report seed coverage if available.

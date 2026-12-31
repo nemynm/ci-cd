@@ -7,6 +7,10 @@ on:
         description: Binary name in fuzz/Cargo.toml.
         type: string
         required: true
+      seed-dir:
+        description: Repository-relative directory containing seed files for this target.
+        type: string
+        default: fuzz/seeds
       test-target:
         description: Run the target's Rust tests in release mode before seed replay.
         type: boolean
@@ -22,6 +26,7 @@ jobs:
     timeout-minutes: 50
     env:
       FUZZ_TARGET: ${{ inputs.target }}
+      SEED_DIR: ${{ inputs.seed-dir }}
       FUZZ_SECONDS: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '1800' || '60' }}
     steps:
       - uses: $/.github/actions/setup-rust
@@ -38,11 +43,9 @@ jobs:
             exit 1
           fi
 
-          # libFuzzer treats directories as corpora and starts fuzzing during replay.
-          shopt -s nullglob dotglob
-          seed_dirs=(fuzz/seeds/*/)
-          if (( ${#seed_dirs[@]} )); then
-            echo "::error::Move all seed files directly into fuzz/seeds/ and remove its subdirectories."
+          if [[ -z "$SEED_DIR" || "$SEED_DIR" == /* || "/$SEED_DIR/" == */../* ||
+                "$SEED_DIR" == *\\* || "$SEED_DIR" =~ ^[[:alpha:]]: || "$SEED_DIR" =~ [[:cntrl:]] ]]; then
+            echo "::error::Set seed-dir to a repository-relative path without .. components."
             exit 1
           fi
 
@@ -63,13 +66,47 @@ jobs:
         run: cargo test --release --locked --manifest-path fuzz/Cargo.toml --bin "$FUZZ_TARGET"
 
       - name: Replay seeds and fuzz with AddressSanitizer
+        id: replay
         shell: bash
         run: |
+          # Check each component before resolving the path, including dangling links.
+          IFS=/ read -r -a components <<< "$SEED_DIR"
+          prefix=.
+          for component in "${components[@]}"; do
+            prefix+="/$component"
+            if [[ -L "$prefix" ]]; then
+              echo "::error::seed-dir must not contain symlinks. Found one at $prefix."
+              exit 1
+            fi
+          done
+
           corpus="fuzz/corpus/$FUZZ_TARGET"
           mkdir -p "$corpus"
           inputs=("$corpus")
+
+          # Normalize paths for comparison, allowing a missing seed directory.
+          resolved=$(realpath -m -- "$SEED_DIR")
+          if [[ "$resolved" != "$GITHUB_WORKSPACE"/* || ( -e "$resolved" && ! -d "$resolved" ) ]]; then
+            echo "::error::seed-dir must point to a directory inside the repository."
+            exit 1
+          fi
+          resolved_corpus=$(realpath -e -- "$corpus")
+          if [[ "$resolved" == "$resolved_corpus" || "$resolved" == "$resolved_corpus"/* ]]; then
+            echo "::error::seed-dir must be outside the generated corpus at $corpus/."
+            exit 1
+          fi
+
+          # Directories start fuzzing during replay, and cargo-fuzz skips symlinks during coverage.
+          if [[ "$SEED_DIR" == -* ]]; then SEED_DIR="./$SEED_DIR"; fi
           shopt -s nullglob dotglob
-          seeds=(fuzz/seeds/*)
+          seeds=("$SEED_DIR"/*)
+          for seed in "${seeds[@]}"; do
+            if [[ ! -f "$seed" || -L "$seed" ]]; then
+              echo "::error::Keep only regular files in $SEED_DIR/. Remove symlinks and subdirectories."
+              exit 1
+            fi
+          done
+
           if (( ${#seeds[@]} )); then
             if ! cargo fuzz run "$FUZZ_TARGET" "${seeds[@]}"; then
               # File replay doesn't write a crash artifact. Keep the exact input set.
@@ -78,18 +115,20 @@ jobs:
               tar -cf "$artifacts/replay-seeds.tar" -- "${seeds[@]}"
               exit 1
             fi
-            inputs+=(fuzz/seeds)
+            inputs+=("$SEED_DIR")
+            echo "has-seeds=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::warning::No files found in fuzz/seeds/. Skipping seed replay and seed coverage. Fuzzing will continue."
+            echo "::warning::No files found in $SEED_DIR/. Skipping seed replay and seed coverage. Fuzzing will continue."
           fi
           cargo fuzz run "$FUZZ_TARGET" "${inputs[@]}" -- \
             -max_total_time="$FUZZ_SECONDS" -max_len=4096 -print_final_stats=1
 
       - name: Report seed coverage
-        if: env.FUZZ_SECONDS == '1800' && hashFiles('fuzz/seeds/*') != ''
+        if: env.FUZZ_SECONDS == '1800' && steps.replay.outputs.has-seeds == 'true'
         uses: $/.github/actions/llvm-coverage
         with:
           fuzz-target: ${{ env.FUZZ_TARGET }}
+          seed-dir: ${{ env.SEED_DIR }}
 
       - name: Upload failing inputs
         if: failure()

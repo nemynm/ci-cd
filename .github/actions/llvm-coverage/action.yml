@@ -7,6 +7,9 @@ inputs:
     description: Directory containing only this test run's LLVM profiles.
   fuzz-target:
     description: Generate a seed report for this target instead of test reports.
+  seed-dir:
+    description: Repository-relative seed directory for fuzz coverage.
+    default: fuzz/seeds
 runs:
   using: composite
   steps:
@@ -15,11 +18,12 @@ runs:
         METADATA: ${{ inputs.metadata }}
         PROFILE_DIR: ${{ inputs.profile-dir }}
         FUZZ_TARGET: ${{ inputs.fuzz-target }}
+        SEED_DIR: ${{ inputs.seed-dir }}
       run: |
         host="$(rustc -vV | sed -n 's/^host: //p')"
         llvm="$(rustc --print sysroot)/lib/rustlib/$host/bin"
         if [[ -n "$FUZZ_TARGET" ]]; then
-          cargo fuzz coverage "$FUZZ_TARGET" fuzz/seeds --target-dir target/fuzz-coverage
+          cargo fuzz coverage "$FUZZ_TARGET" "./$SEED_DIR" --target-dir target/fuzz-coverage
           METADATA="$RUNNER_TEMP/fuzz-metadata.json"
           cargo metadata --no-deps --format-version 1 > "$METADATA"
           args=("target/fuzz-coverage/$host/release/$FUZZ_TARGET"
